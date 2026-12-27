@@ -26,6 +26,8 @@ These are observed runs against the public HTTPS deployment. They measure browse
 | Presenter connection loss | Closing the presenter socket after freeze forced a new upload connection. The studio, contributor and projector all received the same URL. The image matched the original evidence. |
 | Expiry | Both the JSON and PNG endpoints served a published result after the presenter left. Both returned HTTP 404 after the 15-minute lifetime. |
 
+A Full HD image needs 2,040 regions to complete its first pass. In a separate run with one Light and two Normal contributors, the room covered 98.5% by the cutoff. A group sharing a single low-power machine also missed the Full HD target. The default 512 × 288 scene needs only 144 regions. Choose it first on an unfamiliar connection.
+
 These checks used desktop and headless browsers, including phone-sized viewports. Physical phones on carrier networks still need a venue check. Some test connections stalled or disconnected in earlier attempts. The table describes completed runs. For an event, rehearse using the actual networks and devices.
 
 ## Run a public check

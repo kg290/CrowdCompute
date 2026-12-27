@@ -538,10 +538,17 @@ test('a frozen volunteer can release a close-up without fetching a new worker', 
   await f.host.waitForSelector('#picture[data-coverage="1"]')
   // Simulate a slow resource load after calibration. Keep the live socket up.
   await phone.route('**/assets/*.js', (route) => route.abort())
-  f.jump(60_000)
-  await phone.waitForFunction(
-    () => document.querySelector('#assignment')?.textContent === 'Waiting for the next assignment',
-  )
+  // Advance at the next refill request, when the previous batch is settled.
+  // Jumping mid-batch would expire its lease and test reassignment instead.
+  const receive = f.room.guestMessage.bind(f.room)
+  f.room.guestMessage = (socket, message, now) => {
+    if (message.t === 'pull') {
+      f.room.guestMessage = receive
+      f.jump(60_000)
+    }
+    receive(socket, message, now)
+  }
+  await f.host.waitForSelector('#phase.drain')
   await f.host.click('#freeze')
   await f.host.click('#zoom')
   await phone.waitForSelector('#release:visible', { timeout: 3500 })
