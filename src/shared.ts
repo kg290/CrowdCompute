@@ -37,6 +37,7 @@ export type RoomState = {
   stats: Summary
   verdict: Verdict
   result: string
+  reserved?: string
   spotlight: string
 }
 export const CONSENT = 90_000

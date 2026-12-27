@@ -283,3 +283,48 @@ test('late returns remain rejected and numbered after the final stats report', (
   assert.equal(host.last('rejected').id, id)
   assert.equal(host.last('rejected').reason, 'closed')
 })
+
+test('a busy presenter bounds all leased and unacknowledged tiles across volunteers', () => {
+  const { host, room, join, result } = setup()
+  room.hostMessage({ t: 'configure', config: configFor('42', 'amber', 1024, 'live', false) }, 5)
+  const peers = Array.from({ length: 100 }, () => join())
+  room.hostMessage({ t: 'start' }, 20)
+  room.tick(21)
+  for (const peer of peers) {
+    const id = peer.last('work').jobs[0].id
+    room.guestFrame(peer, result(peer), 25)
+    room.hostMessage({ t: 'ack', run: room.run, id }, 30)
+    room.guestMessage(peer, { t: 'pull' }, 32)
+  }
+  room.tick(33)
+  const issued = peers.filter((p) => p.count('work') === 2)
+  assert.equal(
+    issued.reduce((n, p) => n + p.last('work').jobs.length, 0),
+    256,
+  )
+  const guest = issued[0]
+  const id = guest.last('work').jobs[0].id
+  room.guestFrame(guest, result(guest), 40)
+  room.tick(50)
+  assert.equal(peers[issued.length].count('work'), 1)
+  room.hostMessage({ t: 'ack', run: room.run, id }, 55)
+  room.tick(56)
+  assert.equal(peers[issued.length].last('work').jobs.length, 1)
+  assert.equal(peers[issued.length].count('work'), 2)
+})
+
+test('slow presenter acknowledgements extend the retry window without losing a missing receipt', () => {
+  const { host, room, join, result } = setup()
+  const a = join(),
+    b = join()
+  room.hostMessage({ t: 'start' }, 20)
+  room.tick(21)
+  room.guestFrame(a, result(a), 30)
+  room.guestFrame(b, result(b), 31)
+  room.hostMessage({ t: 'ack', run: room.run, id: a.last('work').jobs[0].id }, 720)
+  room.tick(850)
+  assert.equal(host.count('tile'), 2)
+  room.tick(4200)
+  assert.equal(host.count('tile'), 3)
+  assert.equal(room.retried, 1)
+})

@@ -117,8 +117,9 @@ export function applyStats(state: RoomState) {
   const { stats, phase } = state
   const settled = phase === 'ended' || phase === 'frozen'
   set('#active', settled ? stats.total : stats.active)
-  set('#active-title', settled ? 'Contributors' : 'Active now')
+  set('#active-title', settled ? (stats.total === 1 ? 'Contributor' : 'Contributors') : 'Active now')
   set('#total', stats.total)
+  set('#total-label', stats.total === 1 ? 'contributing session' : 'contributing sessions')
   set(
     '#rate',
     settled

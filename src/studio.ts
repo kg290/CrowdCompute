@@ -35,7 +35,7 @@ export const studio = (color: Scene['color']) => `
           <small>Room code</small>
           <div id="code" aria-label="Room code"></div>
           <a class="address" id="address" target="_blank" rel="noopener"></a>
-          <button id="copy-room">${icon('copy')}Copy invite</button>
+          <button id="copy-room" disabled>${icon('copy')}Copy invite</button>
         </div>
       </div>
       <div id="local-notice" class="callout" hidden>${icon('info')}<span id="network-hint"></span></div>
@@ -44,8 +44,8 @@ export const studio = (color: Scene['color']) => `
         <button id="wifi-stop" hidden>Turn off sharing</button>
       </div>
       <div class="row ready-panel">
-        ${icon('users')}<div><b id="ready">Waiting for volunteers</b>
-          <p class="meta" id="watching">Share the code before you start.</p></div>
+        ${icon('users')}<div><b id="ready">Opening the room…</b>
+          <p class="meta" id="watching">Preparing the invite link.</p></div>
       </div>
       <a id="join-tab" target="_blank" rel="noopener">Open contributor window ${icon('pop')}</a>
     </div>
@@ -96,6 +96,7 @@ export const studio = (color: Scene['color']) => `
   <div id="wrap" hidden>
     <div class="row spread summary-head"><strong id="final-title">Room result</strong><span id="status" class="chip"></span></div>
     <p class="meta" id="breakdown"></p>
+    <p class="meta" id="publication" role="status" hidden></p>
     <p id="compare" hidden></p>
     <div class="row download-row">
       <a class="btn primary" id="results-link" hidden target="_blank" rel="noopener">View result ${icon('pop')}</a>

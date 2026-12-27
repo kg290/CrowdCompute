@@ -1,3 +1,4 @@
+import { waitForResult } from './recovery.ts'
 import { decode, type RoomState, type Summary, type Verdict } from './shared.ts'
 import {
   $,
@@ -27,6 +28,22 @@ import {
   wireScreen,
 } from './screen.ts'
 
+// A successful metadata response does not guarantee that the separate PNG
+// request succeeded. Retry it independently, including after the last room event.
+async function loadImage(img: HTMLImageElement, url: string) {
+  for (const wait of [0, 600, 1500, 3200]) {
+    if (wait) await new Promise((resolve) => setTimeout(resolve, wait))
+    img.src = url
+    try {
+      await img.decode()
+      return true
+    } catch {
+      img.removeAttribute('src')
+    }
+  }
+  return false
+}
+
 export function audience(route: 'screen' | 'watch' | 'result', code: string) {
   if (route === 'result') return result(code)
   const screen = route === 'screen'
@@ -42,6 +59,7 @@ export function audience(route: 'screen' | 'watch' | 'result', code: string) {
   let closed = false,
     failure = '',
     serial = 0
+  let latest: RoomState | undefined
   let finalImage = false,
     width = 0
   set('#audience-code', code)
@@ -53,6 +71,7 @@ export function audience(route: 'screen' | 'watch' | 'result', code: string) {
     qr(canvas('projector-qr'), url)
   }
   function update(s: RoomState) {
+    latest = s
     const lobby = s.phase === 'lobby'
     closed = s.phase === 'ended'
     width = s.config.scene.width
@@ -67,11 +86,10 @@ export function audience(route: 'screen' | 'watch' | 'result', code: string) {
       finalImage = true
       serial++
       const img = new Image()
-      img.onload = () => setCanvas(canvas('picture'), img.width, img.height).drawImage(img, 0, 0)
-      img.onerror = () => {
-        finalImage = false
-      }
-      img.src = '/api/result/' + s.result + '/image'
+      void loadImage(img, '/api/result/' + s.result + '/image').then((loaded) => {
+        if (loaded) setCanvas(canvas('picture'), img.naturalWidth, img.naturalHeight).drawImage(img, 0, 0)
+        else finalImage = false
+      })
       $<HTMLAnchorElement>('#result-page').href = '/result/' + s.result
       show($('#result-page'), true)
     }
@@ -108,6 +126,17 @@ export function audience(route: 'screen' | 'watch' | 'result', code: string) {
     if (m.t === 'error') failure = m.message
   }
   ws.onclose = () => {
+    if (latest?.reserved && !latest.result) {
+      const frozen = latest
+      const id = latest.reserved
+      update({ ...frozen, phase: 'ended' })
+      set('#status', 'Waiting for the shared result…')
+      void waitForResult(id).then((result) => {
+        if (result) update({ ...frozen, ...result, phase: 'ended', result: id })
+        else set('#status', 'Ask the presenter for the result link.')
+      })
+      return
+    }
     if (!closed) problem(failure || 'The host has left the room.')
   }
   window.addEventListener('pagehide', () => ws.close())
@@ -122,7 +151,7 @@ function result(id: string) {
       <div class="row spread"><h1>Our render</h1><span class="chip" id="status"></span></div>
       <img id="result-image" alt="Image rendered by this room">
       <div id="published-stats" class="row spread">
-        <span><b id="sessions"></b>Contributors</span>
+        <span><b id="sessions"></b><span id="sessions-label">Contributors</span></span>
         <span><b id="percent"></b>Coverage</span>
         <span><b id="samples"></b>Pixel samples</span>
         <span><b id="mean"></b>Samples/pixel</span>
@@ -157,6 +186,7 @@ function result(id: string) {
       $('#status').dataset.verdict = verdict
       const incomplete = stats.coverage < 1 || (data.mode === 'finite' && stats.spp < 32)
       set('#sessions', stats.total)
+      set('#sessions-label', stats.total === 1 ? 'Contributor' : 'Contributors')
       set('#percent', percent(stats.coverage))
       set('#samples', compact(stats.samples))
       $('#samples').title = format(stats.samples)
@@ -175,7 +205,7 @@ function result(id: string) {
       set('#lifetime', 'Link expires in ' + Math.ceil(remaining / 60_000) + ' min')
       if (!received) {
         const img = $<HTMLImageElement>('#result-image')
-        img.src = url + '/image'
+        if (!(await loadImage(img, url + '/image'))) throw Error('Could not load this image')
         $<HTMLAnchorElement>('#save').href = img.src
         received = true
       }

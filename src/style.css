@@ -98,7 +98,7 @@ button,
 }
 button:disabled,
 .btn[aria-disabled='true'] {
-  color: #837c71;
+  color: #665f55;
   cursor: default;
   pointer-events: none;
   background-color: #ebe8df;

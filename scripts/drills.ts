@@ -482,3 +482,73 @@ test('desktop launcher reopens the existing loopback server at a valid URL', asy
   assert.equal(stdout.trim(), 'CrowdCompute is already running at ' + origin)
   assert.ok((await fetch(origin + '/api/health')).ok)
 })
+
+test(
+  'a failed PNG request is retried on both the projector and the shared result',
+  { timeout: 35000 },
+  async (t) => {
+    const browser = await launch()
+    t.after(() => browser.close())
+    const f = await fixture(browser)
+    t.after(() => f.close())
+    await f.host.selectOption('#size', '256')
+    const a = await f.page()
+    await a.goto(f.join)
+    await a.click('#join')
+    await f.host.click('#start')
+    await f.host.waitForSelector('#picture[data-coverage="1"]')
+    await f.host.click('#end')
+    const link = await f.host.locator('#results-link[href]').getAttribute('href')
+    assert.ok(link)
+    const checks = await Promise.all(
+      [f.screen, link].map(async (url) => {
+        const p = await f.page()
+        let requests = 0
+        await p.route('**/api/result/*/image', async (route) => {
+          if (++requests === 1) return route.fulfill({ status: 503, headers: { 'Cache-Control': 'no-store' } })
+          return route.continue()
+        })
+        await p.goto(url)
+        await p.waitForFunction(
+          (isResult) => {
+            if (isResult) return !!document.querySelector<HTMLImageElement>('#result-image')?.naturalWidth
+            const c = document.querySelector<HTMLCanvasElement>('#picture')
+            return c && c.width === 256 && c.getContext('2d')!.getImageData(0, 0, 1, 1).data[3] === 255
+          },
+          url === link,
+          { timeout: 5500 },
+        )
+        return requests
+      }),
+    )
+    assert.deepEqual(checks, [2, 2])
+  },
+)
+
+test('a frozen volunteer can release a close-up without fetching a new worker', async (t) => {
+  const browser = await launch()
+  t.after(() => browser.close())
+  const f = await fixture(browser)
+  t.after(() => f.close())
+  await f.host.selectOption('#size', '256')
+  const phone = await f.page()
+  await phone.goto(f.join)
+  await phone.click('#join')
+  await f.host.click('#start')
+  await f.host.waitForSelector('#picture[data-coverage="1"]')
+  // Simulate a slow resource load after calibration. Keep the live socket up.
+  await phone.route('**/assets/*.js', (route) => route.abort())
+  f.jump(60_000)
+  await phone.waitForFunction(
+    () => document.querySelector('#assignment')?.textContent === 'Waiting for the next assignment',
+  )
+  await f.host.click('#freeze')
+  await f.host.click('#zoom')
+  await phone.waitForSelector('#release:visible', { timeout: 3500 })
+  await phone.click('#release')
+  await f.host.waitForSelector('#detail-ready:visible')
+  const stopped = phone.workers().map((worker) => worker.waitForEvent('close', { timeout: 2500 }))
+  await f.host.click('#end')
+  await Promise.all(stopped)
+  assert.equal(phone.workers().length, 0)
+})

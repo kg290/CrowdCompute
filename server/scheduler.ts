@@ -7,6 +7,8 @@ interface Batch {
   outstanding: Set<number>
   size: number
   acknowledged: number
+  firstReturn?: number
+  lastReturn?: number
 }
 
 interface Pass {
@@ -44,6 +46,10 @@ export class Scheduler {
     }
   }
 
+  get inFlight(): number {
+    return this.attempts.size
+  }
+
   get done(): boolean {
     return this.oldest >= this.maxPasses
   }
@@ -63,7 +69,7 @@ export class Scheduler {
     }
   }
 
-  take(worker: string, now: number, light = false): { id: number; tile: Tile }[] {
+  take(worker: string, now: number, light = false, limit = 8): { id: number; tile: Tile }[] {
     if (this.batches.has(worker) || this.done) return []
     const timing = this.timings.get(worker)
     const count =
@@ -78,7 +84,7 @@ export class Scheduler {
       acknowledged: 0,
     }
     const jobs = []
-    while (jobs.length < count) {
+    while (jobs.length < Math.min(count, limit)) {
       const tile = this.nextTile()
       if (!tile) break
       const id = this.nextId++
@@ -98,6 +104,8 @@ export class Scheduler {
   submit(worker: string, id: number, now: number): Tile | null {
     const batch = this.batches.get(worker)
     if (!batch || now >= batch.deadline || !batch.outstanding.delete(id)) return null
+    batch.firstReturn ??= now
+    batch.lastReturn = now
     // The relay now owns delivery. Worker disconnection cannot requeue these pixels.
     return this.attempts.get(id)!.tile
   }
@@ -114,8 +122,16 @@ export class Scheduler {
     if (batch.acknowledged === batch.size && this.batches.get(batch.worker) === batch) {
       this.batches.delete(batch.worker)
       const duration = Math.max(1, now - batch.start)
-      const ms = duration / batch.size
       const prev = this.timings.get(batch.worker)
+      // A distant phone can spend more than 375 ms just waiting for the network.
+      // Probe a pair after a successful first job. Their separation excludes the
+      // round trip shared by the batch. Leases still use the entire elapsed time.
+      const ms =
+        batch.size > 1
+          ? Math.max(1, (batch.lastReturn! - batch.firstReturn!) / (batch.size - 1))
+          : !prev && duration < 1000
+            ? Math.min(duration, 375 / 2)
+            : duration
       this.timings.set(batch.worker, { duration, perTile: prev ? (ms + prev.perTile) / 2 : ms })
     }
     return true

@@ -49,7 +49,7 @@ export const projection = `<section class="projection" hidden>
       </div>
     </div>
   </div>
-  <div id="footnote"><span><b id="total">0</b> contributing sessions</span><span id="quality"></span><span><b id="work">0</b> pixel samples</span></div>
+  <div id="footnote"><span><b id="total">0</b> <span id="total-label">contributing sessions</span></span><span id="quality"></span><span><b id="work">0</b> pixel samples</span></div>
 </section>
 <dialog id="invite-dialog" aria-labelledby="invitation">
   <button id="invite-close" class="text close" aria-label="Close">${icon('close')}</button>

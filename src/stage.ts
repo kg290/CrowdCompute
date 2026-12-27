@@ -32,6 +32,7 @@ import { displayState, localOnly, qr, wireScreen } from './screen.ts'
 import { bestDetail, windows } from './presentation.ts'
 import { finishes, library, thumbnail } from './models.ts'
 import { Show } from './show.ts'
+import { restoreUpload } from './recovery.ts'
 import { compareResult, soloDialog, studio, type Baseline } from './studio.ts'
 
 export function stage(color: Scene['color'], model: Model) {
@@ -62,9 +63,14 @@ export function stage(color: Scene['color'], model: Model) {
     presenting = false
   let state: RoomState, screen: Show | undefined, baseline: Baseline | undefined
   let firstJoined: number | null = null,
+    lobbyDeadline = 0,
     endedAt = 0,
     lastReport = 0
   let relay = { rejected: 0, retried: 0, stalled: 0 }
+  let restoreKey = '',
+    restoring = false,
+    leaving = false
+  let verification: Promise<void> | undefined
 
   function displayModel() {
     const orbit = model === 'orbit'
@@ -149,6 +155,7 @@ export function stage(color: Scene['color'], model: Model) {
     }
     qr(canvas('room-qr'), link)
     wireScreen(code, link)
+    button('copy-room').disabled = false
     button('copy-room').onclick = () => copy(link)
     if (localOnly(link)) {
       show($('#local-notice'), true)
@@ -162,6 +169,12 @@ export function stage(color: Scene['color'], model: Model) {
       show($('#local-notice'), true)
       set('#network-hint', 'Same Wi-Fi only. Phones use CPU on this HTTP link. Use HTTPS for a public event.')
     }
+  }
+
+  function onlineNotice() {
+    const seconds = Math.max(0, Math.ceil((lobbyDeadline - performance.now()) / 1000))
+    const time = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
+    set('#network-hint', 'Anyone with this link can join online. Start the render within ' + time + '.')
   }
 
   function lobby() {
@@ -239,13 +252,13 @@ export function stage(color: Scene['color'], model: Model) {
       set(
         '#breakdown',
         format(s.count) +
-          ' accepted tiles · ' +
+          (s.count === 1 ? ' accepted tile · ' : ' accepted tiles · ') +
           s.total +
-          ' contributing sessions · ' +
+          (s.total === 1 ? ' contributing session · ' : ' contributing sessions · ') +
           percent(s.coverage) +
           ' coverage · ' +
           screen.checks.length +
-          ' spot checks' +
+          (screen.checks.length === 1 ? ' spot check' : ' spot checks') +
           (state.result ? ' · Link available for 15 min' : ''),
       )
       set('#status', verdictText(screen.verdict))
@@ -255,6 +268,7 @@ export function stage(color: Scene['color'], model: Model) {
       if (screen.config.mode === 'live') show($('#compare'), valid && !!$('#compare').textContent)
     }
     if (state.result) {
+      show($('#publication'), false)
       const url = base + '/result/' + state.result
       $<HTMLAnchorElement>('#results-link').href = location.origin + '/result/' + state.result
       show($('#results-link'), true)
@@ -287,7 +301,7 @@ export function stage(color: Scene['color'], model: Model) {
     }
     controls()
     drawState()
-    void screen
+    verification = screen
       .verify()
       .then(drawState)
       .catch(() => toast('Checks were interrupted. Result is provisional.'))
@@ -298,6 +312,46 @@ export function stage(color: Scene['color'], model: Model) {
     freeze('Host finished', false)
     send(ws, { t: 'end' })
     button('end').disabled = true
+    setTimeout(() => {
+      if (!finished && restoreKey) {
+        ws.close()
+        closed()
+      }
+    }, 4500)
+  }
+
+  function noLink() {
+    set('#publication', 'Couldn’t share this result. You can still save the PNG and evidence here.')
+    show($('#publication'), true)
+  }
+
+  async function recover() {
+    if (leaving || restoring || state.result) return
+    const id = state.reserved
+    if (!restoreKey || !id || !screen?.stopped?.count || screen.stopped.interrupted) return noLink()
+    restoring = true
+    show($('#publication'), true)
+    set('#publication', 'Reconnecting to share the finished image… Keep this tab open.')
+    try {
+      await verification
+      if (leaving || state.result) return
+      const bytes = await new Promise<Blob | null>((resolve) => picture.toBlob(resolve, 'image/png'))
+      if (!bytes) return noLink()
+      const { config, stats, verdict } = screen
+      const packet = frame(
+        { t: 'recover', key: restoreKey, config, stats, verdict },
+        new Uint8Array(await bytes.arrayBuffer()),
+      )
+      if (await restoreUpload(id, packet)) {
+        state.result = id
+        drawState()
+        ws.close()
+        return
+      }
+    } catch {
+      // The presenter can still save evidence and the final image locally.
+    }
+    if (!state.result) noLink()
   }
 
   function closed() {
@@ -313,12 +367,24 @@ export function stage(color: Scene['color'], model: Model) {
     show($('#zoom-window'), false)
     controls()
     drawState()
-    if (screen.film.count)
+    if (screen.film.count) {
+      if (ws.readyState !== WebSocket.OPEN) return void recover()
+      setTimeout(() => {
+        if (!state.result && restoreKey) void recover()
+      }, 12_000)
+      show($('#publication'), true)
+      set('#publication', 'Sharing the image… Keep this tab open until the result link appears.')
       picture.toBlob(async (blob) => {
-        if (!blob || ws.readyState !== 1) return
-        const bytes = new Uint8Array(await blob.arrayBuffer())
-        if (ws.readyState === 1) ws.send(frame({ t: 'publish' }, bytes))
+        if (!blob) return noLink()
+        try {
+          const bytes = new Uint8Array(await blob.arrayBuffer())
+          if (ws.readyState !== WebSocket.OPEN) return void recover()
+          ws.send(frame({ t: 'publish' }, bytes))
+        } catch {
+          noLink()
+        }
       }, 'image/png')
+    }
   }
 
   const picture = canvas('picture')
@@ -419,6 +485,11 @@ export function stage(color: Scene['color'], model: Model) {
         base = m.base
         show($('#wifi-controls'), m.canShare)
         invite()
+        if (m.lobbyMs) {
+          lobbyDeadline = performance.now() + m.lobbyMs
+          show($('#local-notice'), true)
+          onlineNotice()
+        }
         if (wantsSolo) button('solo-open').click()
         break
       case 'invite':
@@ -432,6 +503,7 @@ export function stage(color: Scene['color'], model: Model) {
         break
       case 'error':
         failure = m.message
+        if (finished && !state?.result) noLink()
         if (state?.phase === 'lobby' && screen) {
           screen = undefined
           setup()
@@ -439,7 +511,9 @@ export function stage(color: Scene['color'], model: Model) {
         toast(failure)
         break
       case 'state':
+        if (restoring && state?.result && !m.state.result) break
         state = m.state
+        if (m.restoreKey) restoreKey = m.restoreKey
         relay = { rejected: m.rejected, retried: m.retried, stalled: m.stalled }
         if (!screen) {
           lobby()
@@ -491,13 +565,22 @@ export function stage(color: Scene['color'], model: Model) {
     }
   }
   const timer = setInterval(() => {
+    if (!screen && lobbyDeadline) onlineNotice()
     if (!screen) return
     const now = performance.now()
     if (!screen.stopped && screen.elapsed >= screen.cutoff) freeze('Time limit reached', true)
+    if (!finished && restoreKey && now - screen.start >= 93_000) {
+      ws.close()
+      closed()
+    }
     if (finished && now - endedAt > 900_000) {
       show($('#results-link'), false)
       show($('#share'), false)
-      set('#breakdown', 'The share link expired. You can still save local files.')
+      if (state.result) {
+        show($('#join-badge'), false)
+        $<HTMLDialogElement>('#invite-dialog').close()
+        set('#breakdown', 'The share link expired. You can still save local files.')
+      }
       clearInterval(timer)
       return
     }
@@ -513,8 +596,16 @@ export function stage(color: Scene['color'], model: Model) {
     if (!finished) drawState()
   }, 100)
   ws.onclose = () => {
+    if (leaving) return
+    if (finished) {
+      if (!state.result && screen?.film.count) void recover()
+      return
+    }
+    if (screen?.stopped && restoreKey) {
+      closed()
+      return
+    }
     clearInterval(timer)
-    if (finished) return
     if (screen) {
       screen.interrupted = true
       freeze('Connection lost', false)
@@ -522,7 +613,10 @@ export function stage(color: Scene['color'], model: Model) {
       toast('Relay disconnected. You can still save this local, interrupted run.')
     } else problem(failure || 'The relay disconnected. Open a new room.')
   }
-  window.addEventListener('pagehide', () => ws.close())
+  window.addEventListener('pagehide', () => {
+    leaving = true
+    ws.close()
+  })
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && screen && !screen.stopped && screen.config.mode !== 'live') screen.interrupted = true
   })

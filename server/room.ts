@@ -57,7 +57,7 @@ const names = [
 const send = (socket: Endpoint, m: object) => socket.send(JSON.stringify(m))
 const error = (socket: Endpoint, message: string) => send(socket, { t: 'error', message })
 
-function cleanStats(m: Summary): Summary | null {
+export function cleanStats(m: Summary): Summary | null {
   const stats = initialStats()
   for (const field of ['active', 'total', 'rate', 'coverage', 'spp', 'samples', 'count', 'ms'] as const) {
     const n = m?.[field]
@@ -81,6 +81,7 @@ export class Room {
   stats = initialStats()
   verdict: Verdict = 'provisional'
   result = ''
+  publication?: { id: string; key: string }
   endedAt = Infinity
   rejected = 0
   retried = 0
@@ -89,6 +90,7 @@ export class Room {
   private roster = new Map<Endpoint, Peer>()
   private waiting = new Set<Peer>()
   private pending = new Map<number, Pending>()
+  private retryMs = 800
   private finalReceipts = new Map<number, Peer>()
   private receiptDeadline = Infinity
   private queue?: Scheduler
@@ -197,17 +199,25 @@ export class Room {
       stats: this.stats,
       verdict: this.verdict,
       result: this.result,
+      reserved:
+        this.stats.count && (this.phase === 'frozen' || this.phase === 'ended')
+          ? this.publication?.id
+          : undefined,
       spotlight: this.spotlight,
     }
   }
 
   report(now: number) {
     const data = JSON.stringify({ t: 'state', state: this.status(now, false) })
-    for (const p of this.roster.values()) if (p.socket.bufferedAmount < MAX_QUEUE) p.socket.send(data)
-    if (this.host.bufferedAmount < MAX_QUEUE)
+    // Final state carries the result URL and verdict. There may be no later tick.
+    const final = this.phase === 'ended'
+    for (const p of this.roster.values()) if (final || p.socket.bufferedAmount < MAX_QUEUE) p.socket.send(data)
+    if (final || this.host.bufferedAmount < MAX_QUEUE)
       send(this.host, {
         t: 'state',
         state: this.status(now, true),
+        // The private upload key only goes to the original host after freeze.
+        restoreKey: this.stats.count && (this.phase === 'frozen' || final) ? this.publication?.key : undefined,
         rejected: this.rejected,
         retried: this.retried,
         stalled: this.stalled,
@@ -357,7 +367,7 @@ export class Room {
   }
 
   private forward(item: Pending, now: number) {
-    if (this.host.bufferedAmount >= MAX_QUEUE || now - item.sent < 800) return
+    if (this.host.bufferedAmount >= MAX_QUEUE || now - item.sent < this.retryMs) return
     if (item.sent !== -Infinity) this.retried++
     item.sent = now
     this.host.send(item.packet)
@@ -409,6 +419,9 @@ export class Room {
         const item = this.pending.get(m.id)
         if (!item || !this.queue?.ack(m.id, now)) return
         this.pending.delete(m.id)
+        // Allow slow presenter uplinks to drain before sending a second copy.
+        // A missing acknowledgement still triggers a retry within four seconds.
+        this.retryMs = Math.max(800, this.retryMs * 0.99, Math.min(4000, (now - item.sent) * 2.5))
         this.completed.add(item.peer.badge)
         if (this.roster.has(item.peer.socket)) send(item.peer.socket, { t: 'accepted', id: m.id })
         if (this.queue.done) this.freeze(now)
@@ -584,7 +597,9 @@ export class Room {
             for (const p of this.waiting) {
               if ((p.issued === -Infinity) !== first) continue
               if (p.rest > now || p.socket.bufferedAmount >= MAX_QUEUE || !p.ready) continue
-              const jobs = q.take(p.badge, now, p.light)
+              // Count work still in phones as well as tiles waiting on the host.
+              if (q.inFlight >= 256) break
+              const jobs = q.take(p.badge, now, p.light, 256 - q.inFlight)
               if (!jobs.length) continue
               p.issued = now
               this.waiting.delete(p)

@@ -2,9 +2,19 @@
 
 Render one 3D image together in a browser. The presenter picks a model, and volunteers join a room on their phones. Each phone computes a different part of the image. The presenter assembles the returned pixels and can highlight anyone’s contributions.
 
-[Run locally](#start-on-windows) · [Invite phones](#invite-phones) · [Measured results](docs/Validation.md) · [Stage guide](docs/CrowdCompute-Stage-Guide.pdf)
+**[Open CrowdCompute](https://crowdcompute.vercel.app/)** · [Create a room](https://crowdcompute.vercel.app/studio) · [Run locally](#start-on-windows) · [Online checks](docs/Online.md) · [Local benchmarks](docs/Validation.md)
 
 ![The CrowdCompute model picker comparing a teapot wireframe with its glazed 3D render](docs/home.png)
+
+## Use the public app
+
+1. Open [CrowdCompute](https://crowdcompute.vercel.app/) in a desktop browser, pick a model, and select **Create a room**. Try 512 × 288 for a small group.
+2. Select **Copy invite** and send the room link to your friends. They can open the link over cellular data or any internet connection that supports secure WebSockets. They can also scan the QR or choose **Join a room** on the homepage and type the six-character code. No sign-in or app installation is required.
+3. Each person chooses **Join** or **Watch only**. Start the render when at least one contributor is ready. The public lobby gives you three minutes to start. Each volunteer has a separate 90-second budget from the moment they join.
+4. Keep the original presenter tab open. Open **Projector view** for a read-only display. Try **Spotlight**, then **Freeze** and **Request close-up** after the first pass is complete.
+5. Press **Finish** and wait for **View result**. **Copy result** shares the image and aggregate statistics for 15 minutes, even after the presenter leaves. Save the PNG and evidence for a permanent copy.
+
+Share the invite from inside the room. Sending the studio address opens a new room for the recipient.
 
 The catalog has three built-in scenes. Drag the divider on the home page to compare the wireframe with the finished material. The preview files are for browsing only. Every room starts with an empty image.
 
@@ -48,13 +58,13 @@ On Windows x64 with PowerShell 7 and an official signed Node.js installation, ru
 3. Select **Join** in the contributor window. After it tests its renderer, select **Start render** on the presenter.
 4. Select **Show my work** in the contributor window. Pick the requested badge on the presenter and press **Spotlight**. The highlighted regions come from that browser’s accepted tiles.
 5. Once coverage reaches 100%, select **Freeze**, click a detail, pick a volunteer and choose **Request close-up**. The volunteer can inspect the new detail before pressing **Release to projector**. This extra image is excluded from the score.
-6. Select **Finish**. Wait for the check status, then save **PNG** and **Evidence JSON**. **View result** opens the image and aggregate result. Anyone with that link can see them for up to 15 minutes while the server stays running.
+6. Select **Finish**. Wait for the check status, then save **PNG** and **Evidence JSON**. **View result** opens the image and aggregate result. The public result stays available for 15 minutes after publication. A locally hosted result also requires the local server to stay running.
 
 For a quick local render without a room contributor, choose **Try solo** and then **Run 15s solo**. This uses a separate rehearsal mode and may draw significant power.
 
 ## Invite phones
 
-Start on the presenter. The initial `127.0.0.1` link is for this computer only.
+For the hosted app, [use the public invite](#use-the-public-app). The steps below are for a local Windows or Node.js server. Its initial `127.0.0.1` link works on the presenter’s computer only.
 
 1. Connect the presenter and phones to the same **trusted** network. Choose **Share on Wi-Fi** and then **Enable Wi-Fi** in the lobby. A new QR code points to a temporary guest listener for this room.
 2. Scan the **updated** QR code with a phone or open the displayed address in its browser. If using the full site, **Join a room** also accepts the six-character code. A room code works only on the server that created it.
@@ -85,7 +95,7 @@ The show clock starts at **Start render**. Settings lock for that image.
 
 **P** hides or restores controls, **F** toggles full screen, **S** spotlights the chosen volunteer, **X** freezes, arrow keys move the detail, **Z** requests the close-up and **E** finishes. Shortcuts are inactive inside a dialog or form field. Choose **Projector view** to keep controls off the audience screen.
 
-Keep the original presenter window alive. Closing or reloading it ends the room. The read-only screen gets smaller live previews, then the full result. Use the presenter itself in presentation mode for the highest-resolution live view. The result link expires automatically. Closing the server clears in-memory rooms and results.
+Keep the original presenter window alive. Closing or reloading it ends the room. The read-only screen gets smaller live previews, then the full result. Use the presenter itself in presentation mode for the highest-resolution live view. The result link expires automatically. Closing a local server clears its in-memory rooms and results. The public site keeps published links available independently of the presenter tab.
 
 ## Measure and verify
 
@@ -105,7 +115,7 @@ The verifier checks the event log, uniqueness, timings, coverage and counters. W
 
 ## Server options
 
-One Node process serves the built app and the WebSocket routes `/host` and `/guest`. The original host connection controls its room. The optional Wi-Fi listener admits guests to a single room. This first release uses in-memory state and a built-in scene catalog. It accepts no uploaded models or executable workloads.
+The [public deployment](docs/Online.md) runs the site and WebSocket relay on Vercel with a dedicated PostgreSQL database. For local use, a single Node.js process serves the built app and the WebSocket routes `/host` and `/guest`. The original host connection controls its room. The optional Wi-Fi listener admits guests to a single room. All modes use the built-in scene catalog and accept no uploaded models or executable workloads.
 
 | Option | Use |
 | --- | --- |
@@ -115,7 +125,7 @@ One Node process serves the built app and the WebSocket routes `/host` and `/gue
 | `TLS_CERT` and `TLS_KEY` | Paths to a certificate chain and matching private key for direct HTTPS. Keep private keys outside the checkout. |
 | `GET /api/health` | Returns the server identity, status and renderer revision. |
 
-For access from cellular or untrusted networks use one trusted HTTPS origin with WebSocket upgrades and a proxy timeout longer than the show. Keep the upstream private, restrict who can create rooms and enforce capacity limits at the proxy. Use a single relay process. Check camera-scanned links and certificate trust on actual phones before presenting. No hosted endpoint is included. WebGPU is probed inside a worker on supported secure origins. It must return correct pixels and win calibration. Otherwise the browser uses its CPU worker. Device loss triggers CPU recovery.
+When self-hosting a single relay, use a trusted HTTPS origin, send WebSocket upgrades to that process and set the proxy timeout longer than the show. Keep the upstream private and apply appropriate capacity limits. Check the QR and certificate trust on actual phones before presenting. WebGPU is probed inside a worker on supported secure origins. It must return correct pixels and win calibration. Otherwise the browser uses its CPU worker. Device loss triggers CPU recovery.
 
 ## Development checks
 
@@ -125,6 +135,8 @@ Run `npm ci` and `npm run build` first. Node tests require no browser. Browser t
 | --- | --- |
 | `npm test` | Rendering, composition, leases, transport, timing, evidence and rejection tests |
 | `npm run format:check` | Prettier formatting. `npm run build` also type-checks the whole project. |
+| `npm run test:public -- https://crowdcompute.vercel.app` | Run a single real room on the deployed site with two volunteers and a projector. Check the HTTPS invite, secure WebSockets, consent, stop and rejoin, receipts, close-up pixels, replay and downloaded PNG. |
+| `npm run test:recovery` | With a disposable loopback PostgreSQL configured, disconnect a frozen presenter and verify the studio, guest, projector and public PNG. See [Online checks](docs/Online.md). |
 | `npm run e2e` | Two contributors, QR decoding, projection, late join, Stop, handoff, publication and full replay. Set `ENGINE` to `chrome`, `edge`, `firefox` or `webkit`. |
 | `npm run layout` and `npm run accessibility` | Responsive geometry, interactions and automated WCAG 2.1 A/AA scans |
 | `npm run drills` | Recovery, participation boundaries, room isolation, interrupted verification, withdrawal and UI regressions |

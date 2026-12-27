@@ -7,10 +7,12 @@ import { randomBytes, randomInt } from 'node:crypto'
 import { WebSocket, WebSocketServer } from 'ws'
 import { decode, MAX_PNG, parseConfig, VERSION, type Summary, type Verdict } from '../src/shared.ts'
 import { shareRoom } from './wifi.ts'
-import { Room } from './room.ts'
+import { Room, cleanStats } from './room.ts'
+import type { Cloud, Remote } from './cloud.ts'
 
 export const RESULT_TTL = 15 * 60_000
 interface Options {
+  cloud?: Cloud
   dist?: string
   tls?: { cert: Buffer; key: Buffer }
   publicOrigin?: string
@@ -34,6 +36,8 @@ const codeFor = () => Array.from({ length: 6 }, () => alphabet[randomInt(alphabe
 const text = (ws: WebSocket, data: object) => ws.send(JSON.stringify(data))
 
 export function createApp(opts: Options = {}) {
+  const { cloud } = opts
+  const publishing = new Set<Room>()
   const now = opts.clock ?? (() => performance.now())
   const dist = opts.dist ?? fileURLToPath(new URL('../dist', import.meta.url))
   const rooms = new Map<string, Room>()
@@ -54,7 +58,7 @@ export function createApp(opts: Options = {}) {
     shares.get(room)?.()
     shares.delete(room)
   }
-  const scheme = opts.tls ? 'https://' : 'http://'
+  const scheme = opts.tls || cloud ? 'https://' : 'http://'
   const publicOrigin = opts.publicOrigin ? new URL(opts.publicOrigin).origin : null
   const inviteOrigin = opts.inviteOrigin ? new URL(opts.inviteOrigin).origin : null
 
@@ -80,6 +84,18 @@ export function createApp(opts: Options = {}) {
     if (pathname === '/api/health') return json({ app: 'CrowdCompute', ok: true, version: VERSION })
     const record = pathname.match(/^\/api\/result\/([a-f0-9]{32})(\/image)?$/)
     if (record) {
+      if (cloud) {
+        void cloud.db
+          .read(record[1], !!record[2])
+          .then((item) => {
+            if (!item) return reject()
+            if (!record[2]) return json(item)
+            res.setHeader('Content-Type', 'image/png')
+            res.end(item.image)
+          })
+          .catch(() => reject(503))
+        return
+      }
       const item = results.get(record[1])
       if (!item || now() >= item.expires) return reject()
       if (!record[2])
@@ -93,6 +109,9 @@ export function createApp(opts: Options = {}) {
       res.end(item.image)
       return
     }
+    // Hosted static assets are served by the CDN. An explicit local build
+    // directory lets the integration test exercise the same relay in a browser.
+    if (cloud && !opts.dist) return reject()
     const page = /^\/(?:studio|(?:r|watch|screen)\/[a-zA-Z0-9]{6}|result\/[a-f0-9]{32})?\/?$/.test(pathname)
     const file = page ? 'index.html' : pathname.slice(1)
     if (!/^(?:assets\/)?[\w.-]+$/.test(file) || !mime[extname(file)] || file.includes('..')) return reject()
@@ -114,19 +133,63 @@ export function createApp(opts: Options = {}) {
   const hosts = new WebSocketServer({ noServer: true, maxPayload: MAX_PNG + 1026, perMessageDeflate: false })
   const guests = new WebSocketServer({ noServer: true, maxPayload: 18 * 1024, perMessageDeflate: false })
 
-  function publish(room: Room, raw: Uint8Array) {
-    if (room.phase !== 'ended' || room.result || !room.stats.count) return
-    const image = Buffer.from(raw)
-    const { width, height } = room.config.scene
+  function validPng(image: Buffer, { width, height }: { width: number; height: number }) {
+    return (
+      image.length >= 45 &&
+      image.length <= width * height * 4 + 131072 &&
+      image.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) &&
+      image.readUInt32BE(16) === width &&
+      image.readUInt32BE(20) === height &&
+      image.toString('ascii', image.length - 8, image.length - 4) === 'IEND'
+    )
+  }
+
+  async function recover(raw: Buffer, origin: string) {
+    const packet = decode(raw)
+    if (!cloud || !packet || packet.header.t !== 'recover') return
+    const { key, verdict } = packet.header
+    const config = parseConfig(packet.header.config)
+    const stats = cleanStats(packet.header.stats)
     if (
-      image.length < 45 ||
-      image.length > width * height * 4 + 131072 ||
-      !image.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) ||
-      image.readUInt32BE(16) !== width ||
-      image.readUInt32BE(20) !== height ||
-      image.toString('ascii', image.length - 8, image.length - 4) !== 'IEND'
+      !config ||
+      !stats?.count ||
+      stats.interrupted ||
+      typeof key !== 'string' ||
+      !/^[a-f0-9]{48}$/.test(key) ||
+      !['provisional', 'passed', 'withdrawn'].includes(verdict)
     )
       return
+    const image = Buffer.from(packet.data)
+    if (!validPng(image, config.scene)) return
+    const id = await cloud.db.reserved(key, origin)
+    if (!id) return
+    await cloud.db.publish(id, { stats, image, verdict, mode: config.mode }, RESULT_TTL)
+    return id
+  }
+
+  function publish(room: Room, raw: Uint8Array) {
+    if (room.phase !== 'ended' || room.result || publishing.has(room) || !room.stats.count) return
+    const image = Buffer.from(raw)
+    if (!validPng(image, room.config.scene)) return
+    if (cloud) {
+      const id = room.publication!.id
+      const data = { image, stats: { ...room.stats }, verdict: room.verdict, mode: room.config.mode }
+      publishing.add(room)
+      void cloud.db
+        .publish(id, data, RESULT_TTL)
+        .then(async () => {
+          room.result = id
+          if (data.verdict !== room.verdict) await cloud.db.verdict(id, room.verdict)
+          room.report(now())
+        })
+        .catch(() =>
+          room.host.send(
+            JSON.stringify({ t: 'error', message: 'Could not share the result. Save the PNG here.' }),
+          ),
+        )
+        .finally(() => publishing.delete(room))
+      return
+    }
     const stored = [...results.values()].reduce((sum, item) => sum + item.image.length, 0)
     if (results.size >= 64 || stored + image.length > 96 * 1024 * 1024) {
       room.host.send(JSON.stringify({ t: 'error', message: 'The result store is full. Save the image here.' }))
@@ -158,6 +221,8 @@ export function createApp(opts: Options = {}) {
       refill = false,
       alive = true,
       room: Room | undefined,
+      remote: Remote | undefined,
+      opening = false,
       lastPreview = -Infinity
     const fail = (message: string) => {
       text(ws, { t: 'error', message })
@@ -168,17 +233,21 @@ export function createApp(opts: Options = {}) {
       alive = true
     })
     const pulse = setInterval(() => {
-      if (!alive || (!room && now() - opened > 10_000)) return ws.terminate()
+      if (!alive || (!room && !remote && now() - opened > 10_000)) return ws.terminate()
       alive = false
       ws.ping()
     }, 15_000)
     pulse.unref()
     ws.on('close', () => {
       clearInterval(pulse)
+      if (remote) return remote.close()
       if (!room) return
       if (host) {
         if (rooms.get(room.code) === room) rooms.delete(room.code)
-        // A lost stage cannot publish. Announce the interruption before closing its peer sockets.
+        cloud?.release(room)
+        // Stop all work on loss of the stage. A frozen host can still publish
+        // its immutable image on a fresh socket without reopening the room.
+        if (cloud && room.phase === 'frozen') room.end(now())
         room.disconnectGuests(
           !room.result && room.phase !== 'ended' ? 'The presenter left. Rendering has stopped.' : undefined,
         )
@@ -196,7 +265,24 @@ export function createApp(opts: Options = {}) {
       // Keep a hard ceiling as well as the tighter limit for unrequested traffic.
       const overLimit = () => fail('Too many messages. Reconnect to try again.')
       if (++messages > (host ? 50_000 : 8192)) return overLimit()
+      if (opening) return fail('Wait for the room to open.')
       if (binary) {
+        if (remote) {
+          if (++unsolicited > 800) return overLimit()
+          remote.forward(raw, true)
+          return
+        }
+        if (!room && host && cloud) {
+          opening = true
+          void recover(raw, publicOrigin ?? origin)
+            .then((id) => {
+              if (!id) return fail('This upload is no longer available.')
+              text(ws, { t: 'restored', id })
+              ws.close()
+            })
+            .catch(() => fail('Could not restore the result.'))
+          return
+        }
         if (!room) return fail('Open a room first.')
         if (!host) {
           if (room.guestFrame(ws, raw, time) === true) refill = true
@@ -231,6 +317,7 @@ export function createApp(opts: Options = {}) {
         if (m.t === 'pull' && refill) refill = false
         else if (++unsolicited > 800) return overLimit()
       }
+      if (remote) return remote.forward(raw, false)
       if (!room) {
         if (host) {
           const config = parseConfig(m.config)
@@ -238,15 +325,52 @@ export function createApp(opts: Options = {}) {
           if (rooms.size >= 12) return fail('All rooms are in use. Try again soon.')
           let code = codeFor()
           while (rooms.has(code)) code = codeFor()
-          room = new Room(ws, code, config, time, publicOrigin ?? inviteOrigin ?? origin)
-          rooms.set(code, room)
-          text(ws, { t: 'created', code, run: room.run, base: room.invite, v: VERSION, canShare })
-          room.report(time)
+          const created = new Room(ws, code, config, time, publicOrigin ?? inviteOrigin ?? origin)
+          const announce = () => {
+            opening = false
+            if (ws.readyState !== WebSocket.OPEN) {
+              cloud?.release(created)
+              return
+            }
+            room = created
+            rooms.set(code, created)
+            text(ws, {
+              t: 'created',
+              code,
+              run: created.run,
+              base: created.invite,
+              v: VERSION,
+              canShare,
+              lobbyMs: cloud ? Math.max(0, cloud.lobby - (now() - time)) : undefined,
+            })
+            created.report(now())
+          }
+          if (!cloud) return announce()
+          opening = true
+          void cloud
+            .claim(created)
+            .then((ok) => (ok ? announce() : fail('All rooms are in use. Try again soon.')))
+            .catch(() => fail('The room service is warming up. Please try again.'))
         } else {
           if (m.t !== 'enter' || !['guest', 'screen'].includes(m.role)) return fail('Enter a room code.')
           if (only && only.code !== m.code) return fail('This link is for a different room.')
+          if (typeof m.code !== 'string' || !/^[A-Z2-9]{6}$/.test(m.code)) return fail('Enter a room code.')
           room = rooms.get(m.code)
-          if (!room) return fail('Room unavailable. Check the code or ask the host for a new link.')
+          const missing = 'Room unavailable. Check the code or ask the host for a new link.'
+          if (cloud && !room) {
+            opening = true
+            void cloud
+              .enter(m.code, publicOrigin ?? origin, m.role, ws)
+              .then((link) => {
+                opening = false
+                if (!link) return fail(missing)
+                if (ws.readyState !== WebSocket.OPEN) return link.close()
+                remote = link
+              })
+              .catch(() => fail('Could not connect to this room. Try again.'))
+            return
+          }
+          if (!room || (cloud && room.invite !== (publicOrigin ?? origin))) return fail(missing)
           room.enter(ws, m.role, time)
         }
         return
@@ -286,6 +410,10 @@ export function createApp(opts: Options = {}) {
       if (m.t === 'verdict') {
         const item = results.get(room.result)
         if (item) item.verdict = room.verdict
+        if (cloud && room.result)
+          void cloud.db
+            .verdict(room.result, room.verdict)
+            .catch(() => text(ws, { t: 'error', message: 'The shared result could not be updated.' }))
       }
     })
   }
@@ -312,10 +440,14 @@ export function createApp(opts: Options = {}) {
 
   function tick() {
     const time = now()
+    cloud?.tick(time)
     for (const room of rooms.values()) {
+      // Leave enough of the 300s production connection for a full 90s show and publication.
+      if (cloud && room.phase === 'lobby' && time - room.createdAt >= cloud.lobby) room.end(time)
       room.tick(time)
       if (time - room.endedAt >= RESULT_TTL) {
         rooms.delete(room.code)
+        cloud?.release(room)
         room.disconnectGuests()
         room.host.close?.()
       }

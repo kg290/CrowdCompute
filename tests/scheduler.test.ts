@@ -169,3 +169,37 @@ test('100 simulated workers finish four passes after 25 leave and intermittent p
   assert.ok(s.done)
   assert.equal(credited.size, 2304)
 })
+
+test('high latency links probe two tiles and learn the actual gap between returned tiles', () => {
+  const slow = new Scheduler(512, 288, 1)
+  const far = new Scheduler(512, 288, 1)
+  for (const s of [slow, far]) {
+    const first = s.take('phone', 0)
+    assert.equal(first.length, 1)
+    assert.ok(s.submit('phone', first[0].id, 270))
+    assert.ok(s.ack(first[0].id, 385))
+    const probe = s.take('phone', 600)
+    assert.equal(probe.length, 2)
+    for (const [i, t] of probe.entries()) {
+      const when = 870 + i * (s === slow ? 540 : 9)
+      assert.ok(s.submit('phone', t.id, when))
+      assert.ok(s.ack(t.id, when + 115))
+    }
+    const next = s.take('phone', 1790)
+    if (s === slow) assert.equal(next.length, 1)
+    else assert.ok(next.length >= 4)
+  }
+})
+
+test('light, fixed and timed-out clients keep a single job on delayed links', () => {
+  for (const mode of ['fixed', 'light', 'timeout']) {
+    const s = new Scheduler(512, 288, 1, 4, mode === 'fixed')
+    const first = s.take('phone', 0, mode === 'light')
+    if (mode === 'timeout') s.expire(2000)
+    else {
+      assert.ok(s.submit('phone', first[0].id, 270))
+      assert.ok(s.ack(first[0].id, 385))
+    }
+    assert.equal(s.take('phone', 2300, mode === 'light').length, 1)
+  }
+})

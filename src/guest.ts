@@ -30,6 +30,7 @@ import {
 import { library, thumbnail } from './models.ts'
 import { toRGBA } from './render/pixels.ts'
 import { calibrate } from './calibrate.ts'
+import { waitForResult } from './recovery.ts'
 import { compute, makeWorker } from './compute.ts'
 
 type Job = Assignment & { pixels?: Uint8Array }
@@ -169,10 +170,12 @@ export function guest(code: string) {
     })
   }
 
-  function halt() {
+  function halt(keepIdleRenderer = false) {
     controller.abort()
-    worker?.terminate()
-    worker = undefined
+    if (!keepIdleRenderer || pending) {
+      worker?.terminate()
+      worker = undefined
+    }
     controller = new AbortController()
     for (const id of jobs.keys()) if (submitted.has(id)) setTimeout(() => submitted.delete(id), 5000)
     jobs.clear()
@@ -253,7 +256,7 @@ export function guest(code: string) {
     send(ws, { t: 'pull' })
   }
   async function batch(incoming: Assignment[]) {
-    if (!canWork() || !worker || pending) return
+    if (!canWork() || !worker || pending || state.phase === 'frozen') return
     const { signal } = controller
     pending = true
     for (const job of incoming) jobs.set(job.id, job)
@@ -442,7 +445,9 @@ export function guest(code: string) {
         break
       case 'frozen':
         state.phase = 'frozen'
-        halt()
+        // The close-up has only four seconds. Reuse the idle, calibrated renderer
+        // so the guest doesn't have to fetch the worker or rebuild the scene.
+        halt(canWork() && state.config.mode === 'live')
         set('#assignment', 'Your contribution map')
         if (active) say('Picture frozen · ready for close-up')
         else consent('')
@@ -528,6 +533,17 @@ export function guest(code: string) {
     halt()
     active = false
     cancelAnimationFrame(drawPending)
+    if (state?.reserved && !state.result) {
+      if (!ended) finish()
+      const id = state.reserved
+      say('Waiting for the shared result…')
+      void waitForResult(id).then((result) => {
+        if (!result) return say('Couldn’t load the result. Ask the presenter for a link.')
+        sync({ ...state, ...result, phase: 'ended', result: id })
+        say('Session ended')
+      })
+      return
+    }
     if (!ended) {
       ended = true
       problem(failed || 'The host or relay disconnected. Your phone has stopped rendering.')
