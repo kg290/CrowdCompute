@@ -1,0 +1,51 @@
+{
+  "name": "crowdcompute",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node --experimental-strip-types server/start.ts",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "e2e": "node --experimental-strip-types scripts/e2e.ts",
+    "load": "node --experimental-strip-types scripts/load.ts",
+    "crowd": "node --experimental-strip-types scripts/crowd.ts",
+    "verify": "node --experimental-strip-types scripts/verify.ts",
+    "lan": "node --experimental-strip-types server/start.ts --lan",
+    "rehearse": "node --experimental-strip-types scripts/rehearse.ts",
+    "drills": "node --experimental-strip-types --test scripts/drills.ts",
+    "benchmark": "node --experimental-strip-types scripts/benchmark.ts",
+    "layout": "node --experimental-strip-types scripts/layout.ts",
+    "gpu": "node --experimental-strip-types scripts/preview-gpu.ts --full",
+    "gpu-loss": "node --experimental-strip-types scripts/gpu-loss.ts",
+    "accessibility": "node --experimental-strip-types scripts/accessibility.ts",
+    "format": "prettier --write src server scripts tests index.html tsconfig.json package.json",
+    "format:check": "prettier --check src server scripts tests index.html tsconfig.json package.json",
+    "scale": "node --experimental-strip-types scripts/benchmark.ts --scale"
+  },
+  "dependencies": {
+    "@fontsource-variable/dm-sans": "6.0.0",
+    "@fontsource-variable/newsreader": "6.0.1",
+    "@fontsource/ibm-plex-mono": "6.0.1",
+    "qrcode": "1.5.4",
+    "ws": "8.23.4"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@types/node": "22.20.8",
+    "@types/pngjs": "6.0.5",
+    "@types/qrcode": "1.5.6",
+    "@types/ws": "8.18.2",
+    "@webgpu/types": "0.1.74",
+    "jsqr": "1.4.0",
+    "playwright": "1.66.1",
+    "pngjs": "7.0.0",
+    "prettier": "3.10.3",
+    "typescript": "7.1.2",
+    "vite": "8.4.6"
+  }
+}

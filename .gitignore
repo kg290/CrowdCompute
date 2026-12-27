@@ -1,0 +1,12 @@
+node_modules/
+dist/
+artifacts/
+*.log
+*.pem
+*.key
+*.crt
+.env*
+.vite/
+.serena/
+.superpowers/
+graphify-out/
