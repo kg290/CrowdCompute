@@ -18,6 +18,13 @@ The catalog has three built-in scenes. Drag the divider on the home page to comp
 
 With Node.js 22.18 or later installed, double-click **Start-CrowdCompute.cmd** in the project folder. On a fresh copy it installs locked dependencies and builds the app. The first installation needs internet access. The launcher opens [CrowdCompute on this computer](http://127.0.0.1:4173/). Keep its console open and press Ctrl+C there to stop the server. Rerunning the launcher reuses a running local CrowdCompute server on the same port.
 
+If another app uses port 4173, open PowerShell in the project or extracted event folder. Choose a free port, then launch again. This setting applies to the current terminal.
+
+```powershell
+$env:CROWD_LOCAL_PORT = '4174'
+.\Start-CrowdCompute.cmd
+```
+
 To clone and run from PowerShell, choose your project directory and run these commands. Run the build again after editing source files.
 
 ```powershell
@@ -29,6 +36,10 @@ npm.cmd start
 ```
 
 The tested runtime was Node.js 22.23.3 on Windows. npm scripts also work from other shells using `npm` in place of `npm.cmd`. The app serves all its own scripts, fonts and images.
+
+### Take the demo offline
+
+On Windows x64 with PowerShell 7 and an official signed Node.js installation, run `npm.cmd run pack:windows` after `npm.cmd ci`. It builds the site, checks the installed runtime against its upstream release, fetches its license and creates a ZIP under `artifacts/windows-*/`. This packaging step needs internet access. Extract the ZIP before the show. The event folder has its own runtime, app and replay verifier. It can run without npm, internet access or an installed copy of Node.js. Local sharing still needs a network connecting the phones and presenter.
 
 ## Try it on one computer
 
@@ -56,7 +67,12 @@ A volunteer can choose **Light** for one tile at a time with rest between tiles.
 
 ## Present a live render
 
-![A live image filling in as three volunteers return tiles](docs/projection.png)
+<p>
+  <img src="docs/projection.png" width="78%" alt="The projector showing the teapot at 50.1 percent coverage">
+  <img src="docs/phone.png" width="20.25%" alt="A volunteer’s view of their 391 credited tiles from the same room">
+</p>
+
+The projector shows every accepted tile. Each phone shows its own pixels in the same image coordinates.
 
 The show clock starts at **Start render**. Settings lock for that image.
 

@@ -361,7 +361,12 @@ test(
     await phone.click('#join')
     await f.host.click('#start')
     await phone.waitForFunction(() => Number(document.querySelector('#credited')?.textContent) > 0)
-    await f.host.reload()
+    const rendering = phone.workers()
+    assert.ok(rendering.length > 0, 'The contributor must have a live worker before the interruption')
+    // The DOM notice and the browser's worker-close events travel on separate channels.
+    // Listen before reloading, and require termination independently of the notice.
+    const stopped = rendering.map((worker) => worker.waitForEvent('close', { timeout: 2500 }))
+    await Promise.all([...stopped, f.host.reload()])
     const next = await f.host.innerText('#code:not(:empty)')
     assert.notEqual(next, f.room.code)
     for (const page of [phone, viewer]) {
@@ -453,15 +458,19 @@ test('desktop launcher reopens the existing loopback server at a valid URL', asy
   const addr = app.server.address()
   if (!addr || typeof addr === 'string') throw Error('Missing server address')
   const origin = 'http://127.0.0.1:' + addr.port
+  const windows = process.platform === 'win32'
   const { stdout } = await promisify(execFile)(
-    process.execPath,
-    ['--experimental-strip-types', 'server/start.ts', '--desktop'],
+    windows ? process.env.ComSpec || 'cmd.exe' : process.execPath,
+    windows
+      ? ['/d', '/c', '.\\Start-CrowdCompute.cmd']
+      : ['--experimental-strip-types', 'server/start.ts', '--desktop'],
     {
       windowsHide: true,
       timeout: 6000,
       env: {
         ...process.env,
-        PORT: String(addr.port),
+        PORT: windows ? '' : String(addr.port),
+        CROWD_LOCAL_PORT: String(addr.port),
         HOST: '127.0.0.1',
         TLS_KEY: '',
         TLS_CERT: '',

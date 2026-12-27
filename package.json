@@ -25,7 +25,8 @@
     "accessibility": "node --experimental-strip-types scripts/accessibility.ts",
     "format": "prettier --write src server scripts tests index.html tsconfig.json package.json",
     "format:check": "prettier --check src server scripts tests index.html tsconfig.json package.json",
-    "scale": "node --experimental-strip-types scripts/benchmark.ts --scale"
+    "scale": "node --experimental-strip-types scripts/benchmark.ts --scale",
+    "pack:windows": "npm run build && pwsh -NoProfile -File scripts/pack-windows.ps1"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "6.0.0",
