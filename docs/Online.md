@@ -11,7 +11,13 @@ Send **Copy invite** from the studio. An invite looks like `/r/ABC234` on the pu
 - Keep the presenter tab open and connected. Open **Projector view** on another display if needed. The live show issues work for 60 seconds, drains for up to 5 seconds and ends at 90 seconds. Freeze earlier for a close-up. A volunteer needs at least nine seconds left to receive a request.
 - Wait for **View result** before closing the studio. **Copy result** shares the PNG and aggregate statistics for **15 minutes** after publication. Download the PNG and **Evidence JSON** for longer storage. Anyone who receives a live invite can enter. Anyone who receives a result link can view it while it lasts.
 
-Connection problems can occur even after the page loads. The live room uses secure WebSockets. Try opening the invite in a full browser if an in-app browser cannot connect. If a volunteer disconnects, their unfinished work returns to the queue. They can open the invitation and join again while the room is accepting new work. If the presenter loses the connection during rendering, save any local image and start a new room. If the picture has already frozen and the relay confirmed it, leave all tabs open. The presenter can retry publication over a new connection. Volunteers and projectors wait up to a minute for that image. Closing or refreshing the presenter tab loses its in-memory copy. A result already published stays accessible through its result URL.
+## If a connection drops
+
+**Opening a room or invite.** The live room uses secure WebSockets. If the first connection drops unexpectedly or gets no reply within 8.5 seconds, the browser tries once more. This happens only before the first server message. A retry never starts a volunteer’s worker or repeats a live render. Try opening the invite in a full browser if an in-app browser cannot connect.
+
+**During rendering.** If a volunteer disconnects, their unfinished work returns to the queue. They can open the invitation and join again while the room is accepting new work. If the presenter loses the connection during rendering, save any local image and start a new room.
+
+**After the picture freezes.** Once the relay confirms the freeze, leave all tabs open. If the connection drops, the presenter’s browser automatically retries publication over a new connection. Volunteers and projectors wait up to a minute for that image. Closing or refreshing the presenter tab loses its in-memory copy. A result already published stays accessible through its result URL.
 
 ## What was verified
 
@@ -22,7 +28,9 @@ These are observed runs against the public HTTPS deployment. They measure browse
 | Separate networks | A Windows presenter in India and a mobile-sized Linux Chromium browser in the US shared a room. The US browser rendered the entire 512 × 288 teapot in 150 accepted tile batches. The two downloads had identical SHA-256 digests. |
 | Chrome, Edge, Firefox and WebKit | Each engine completed the invitation, consent, stop and rejoin, spotlight, private close-up, projector release, publication and independent replay flow. The downloaded PNG matched the presenter's evidence after the presenter closed the tab. |
 | Timed show | Three staggered volunteers in Chrome, WebKit and Firefox covered the 1920 × 1080 scene, released a close-up, reached the 90-second end and published a result. Full CPU replay found zero pixel differences. |
+| Timed CPU runs | A separate US test machine ran two 90-second shows. Three contributors filled the default 512 × 288 teapot in the first show. Six filled a 1920 × 1080 teapot in the second. The results were available after 91.3 and 91.8 seconds respectively. Downloads matched the evidence and replay reproduced every pixel. |
 | Simulated crowd | One machine ran 100 separate connections with real browser CPU workers. Each contributed. After 25 left with 50 unfinished assignments, the room finished all 2,304 tile batches across four passes at 1024 × 576. Replay matched the image exactly. |
+| Stalled invitations | We deliberately dropped the first room message from the presenter, a volunteer and the projector. Each connected on the second attempt. A fourth browser lost both messages and showed **Try again**. No rendering started before consent. |
 | Presenter connection loss | Closing the presenter socket after freeze forced a new upload connection. The studio, contributor and projector all received the same URL. The image matched the original evidence. |
 | Expiry | Both the JSON and PNG endpoints served a published result after the presenter left. Both returned HTTP 404 after the 15-minute lifetime. |
 

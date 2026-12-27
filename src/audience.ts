@@ -7,6 +7,7 @@ import {
   canvas,
   compact,
   format,
+  guardOpening,
   icon,
   percent,
   problem,
@@ -55,7 +56,7 @@ export function audience(route: 'screen' | 'watch' | 'result', code: string) {
     </footer>
     <div id="finished" hidden><span id="status"></span><a class="btn primary" id="result-page" hidden>View result</a></div>
   </section>`
-  const ws = socket('guest')
+  let ws = socket('guest')
   let closed = false,
     failure = '',
     serial = 0
@@ -139,6 +140,9 @@ export function audience(route: 'screen' | 'watch' | 'result', code: string) {
     }
     if (!closed) problem(failure || 'The host has left the room.')
   }
+  guardOpening(ws, (next) => {
+    ws = next
+  })
   window.addEventListener('pagehide', () => ws.close())
 }
 

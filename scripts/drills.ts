@@ -559,3 +559,41 @@ test('a frozen volunteer can release a close-up without fetching a new worker', 
   await Promise.all(stopped)
   assert.equal(phone.workers().length, 0)
 })
+
+test(
+  'an unanswered invitation retries once, before consent and without starting a worker',
+  { timeout: 28_000 },
+  async (t) => {
+    const browser = await launch()
+    t.after(() => browser.close())
+    const f = await fixture(browser)
+    t.after(() => f.close())
+    const phone = await f.page()
+    let connections = 0
+    phone.on('websocket', () => connections++)
+    // Lose only the first enter message, while keeping its transport open.
+    await phone.addInitScript(() => {
+      const Socket = WebSocket
+      let drop = true
+      window.WebSocket = class extends Socket {
+        override send(data: Parameters<WebSocket['send']>[0]) {
+          if (drop && typeof data === 'string' && JSON.parse(data).t === 'enter') {
+            drop = false
+            return
+          }
+          super.send(data)
+        }
+      }
+    })
+    await phone.goto(f.join)
+    await phone.waitForSelector('#join:visible', { timeout: 13_000 })
+    assert.equal(connections, 2)
+    assert.equal(phone.workers().length, 0)
+    assert.equal(f.room.audience, 1)
+    await phone.click('#join')
+    await f.host.waitForSelector('#start:enabled')
+    await phone.click('#stop')
+    await phone.waitForSelector('#join')
+    assert.equal(connections, 2)
+  },
+)

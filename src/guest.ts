@@ -4,6 +4,7 @@ import {
   button,
   canvas,
   draw,
+  guardOpening,
   icon,
   input,
   problem,
@@ -88,7 +89,7 @@ export function guest(code: string) {
     </section>
     <a class="btn full primary" id="guest-result" hidden>View group result ${icon('arrow')}</a>
   </div>`
-  const ws = socket('guest')
+  let ws = socket('guest')
   let badge = '',
     run = 0,
     state: RoomState
@@ -549,4 +550,7 @@ export function guest(code: string) {
       problem(failed || 'The host or relay disconnected. Your phone has stopped rendering.')
     }
   }
+  guardOpening(ws, (next) => {
+    ws = next
+  })
 }

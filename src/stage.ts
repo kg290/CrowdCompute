@@ -8,6 +8,7 @@ import {
   download,
   format,
   fullscreen,
+  guardOpening,
   input,
   percent,
   problem,
@@ -54,7 +55,7 @@ export function stage(color: Scene['color'], model: Model) {
       mode.value === 'finite' && input('fixed').checked,
       model,
     )
-  const ws = socket('host')
+  let ws = socket('host')
   let code = '',
     run = 0,
     base = '',
@@ -613,6 +614,9 @@ export function stage(color: Scene['color'], model: Model) {
       toast('Relay disconnected. You can still save this local, interrupted run.')
     } else problem(failure || 'The relay disconnected. Open a new room.')
   }
+  guardOpening(ws, (next) => {
+    ws = next
+  })
   window.addEventListener('pagehide', () => {
     leaving = true
     ws.close()

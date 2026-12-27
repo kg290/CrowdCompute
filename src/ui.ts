@@ -97,6 +97,38 @@ export function socket(path: 'guest' | 'host') {
   w.binaryType = 'arraybuffer'
   return w
 }
+// A network can silently lose an opening handshake. Replace it only before
+// the first server message. Never repeat an admitted guest's Join or a live job.
+export function guardOpening(ws: WebSocket, replace: (next: WebSocket) => void, retry = true) {
+  const { onopen, onmessage, onclose } = ws
+  const timer = window.setTimeout(reopen, 8500)
+  function settle() {
+    clearTimeout(timer)
+    ws.removeEventListener('message', settle, true)
+    window.removeEventListener('pagehide', settle)
+    ws.onclose = onclose
+  }
+  function reopen() {
+    settle()
+    ws.onopen = ws.onmessage = ws.onclose = null
+    ws.close()
+    if (!retry) return onclose?.call(ws, new CloseEvent('close'))
+    const next = new WebSocket(ws.url)
+    next.binaryType = ws.binaryType
+    next.onopen = onopen
+    next.onmessage = onmessage
+    next.onclose = onclose
+    replace(next)
+    guardOpening(next, replace, false)
+  }
+  ws.onclose = (event) => {
+    if (event.code === 1006 && retry) return reopen()
+    settle()
+    onclose?.call(ws, event)
+  }
+  ws.addEventListener('message', settle, true)
+  window.addEventListener('pagehide', settle)
+}
 export function send(ws: WebSocket, msg: object) {
   if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg))
 }
